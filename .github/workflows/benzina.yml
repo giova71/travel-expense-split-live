@@ -1,0 +1,24 @@
+name: Prezzi benzina
+on:
+  schedule:
+    - cron: '17 8 * * *'
+    - cron: '47 10 * * *'
+  workflow_dispatch:
+  push:
+    paths: ['benzina/prepara.py', '.github/workflows/benzina.yml']
+permissions:
+  contents: write
+concurrency: prezzi-benzina
+jobs:
+  prezzi:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 benzina/prepara.py "$RUNNER_TEMP/prezzi"
+      # Il ramo prezzi-benzina contiene solo l'ultimo giorno, cosi il repository non cresce.
+      - run: |
+          cd "$RUNNER_TEMP/prezzi"
+          git init -q -b prezzi-benzina
+          git add .
+          git -c user.name=prezzi-benzina -c user.email=actions@users.noreply.github.com commit -qm "Prezzi MIMIT"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" prezzi-benzina

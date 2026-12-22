@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="it"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Benzina vicina</title>
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;700;800&family=Saira+Semi+Condensed:wght@600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0d1420);--ink:light-dark(#121a2b,#eef2fb);--soft:light-dark(#526079,#a9b6cf);--line:light-dark(#d3dae8,#2b3750);--blue:#0b3fa8;--sun:#ffd21f}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Overpass,system-ui,sans-serif}
+.w{max-width:640px;margin:auto;padding:0 16px}
+header{background:var(--blue);color:#fff;padding:22px 0 28px}
+h1{font-size:32px;line-height:1.05;margin:0 0 6px;font-weight:800}
+#stato{margin:0;min-height:1.45em}
+#primo:not(:empty){margin-top:20px}
+.num{font-family:'Saira Semi Condensed',Overpass,sans-serif;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;line-height:1}
+.num sup{font-size:.55em;vertical-align:top;position:relative;top:.08em}
+.top .num{font-size:clamp(76px,25vw,128px);color:var(--sun)}
+.top h2{font-size:24px;line-height:1.15;margin:10px 0 4px}
+.top p{margin:0 0 4px}
+.go{display:flex;align-items:center;justify-content:center;min-height:48px;padding:6px 18px;border-radius:8px;font-weight:700;text-decoration:none;background:var(--sun);color:#121a2b}
+.top .go{margin-top:16px}
+.r{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 18px;padding:20px 0;border-bottom:1px solid var(--line)}
+.r .num{font-size:46px}.r h2{font-size:18px;margin:0;line-height:1.2}.r p{margin:2px 0;color:var(--soft);font-size:15px}
+.r .go{grid-column:1/-1;margin-top:8px;background:none;color:inherit;border:1.5px solid currentColor}
+form{display:grid;gap:14px;padding:22px 0}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+label{display:grid;align-content:end;gap:4px;font-weight:700;font-size:15px}
+input,select,button{font:inherit;font-size:16px;min-height:48px;border-radius:8px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);padding:6px 12px;width:100%}
+button{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:700;cursor:pointer}
+button:disabled{opacity:.6}
+:focus-visible{outline:3px solid var(--sun);outline-offset:2px}
+footer{color:var(--soft);font-size:14px;padding:4px 0 32px}
+</style></head><body>
+<header><div class="w"><h1>Benzina vicina</h1><p id="stato" role="status">Cerco la tua posizione…</p><div id="primo" class="top"></div></div></header>
+<main class="w"><div id="altri"></div>
+<form id="f">
+ <button type="button" id="gps">Usa la mia posizione</button>
+ <div class="two">
+  <label>Litri da fare<input id="litri" type="number" inputmode="numeric" min="1" max="200" value="30"></label>
+  <label>Consumo (l/100 km)<input id="consumo" type="number" inputmode="decimal" min="1" max="40" step="0.1" value="6.5"></label>
+  <label>Cerca entro<select id="raggio"><option value="3">3 km</option><option value="5" selected>5 km</option><option value="10">10 km</option></select></label>
+  <label>Rifornimento<select id="modo"><option value="self">Self service</option><option value="servito">Servito</option></select></label>
+ </div>
+ <label>Oppure cerca in un comune<input id="luogo" list="comuni" autocomplete="off" placeholder="Per esempio Ciampino"></label><datalist id="comuni"></datalist>
+ <button id="cerca">Cerca in questo comune</button>
+</form>
+<footer>In ordine di spesa totale: pieno più benzina per andare e tornare. Distanze in linea d’aria, strada stimata. Autostrade escluse. Prezzi comunicati dai gestori al Ministero (MIMIT)<span id="giorno"></span>.</footer></main>
+<script>
+{
+const $=i=>document.getElementById(i), campi=['litri','consumo','raggio','modo'];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const it=(n,d)=>n.toLocaleString('it-IT',{minimumFractionDigits:d,maximumFractionDigits:d});
+let pos=null, dove='', giro=0;
+try{const s=JSON.parse(localStorage.getItem('benzina')||'{}');campi.forEach(c=>{if(s[c])$(c).value=s[c]})}catch(e){}
+
+const DATI='https://raw.githubusercontent.com/giova71/travel-expense-split-live/prezzi-benzina/';
+const memo={}, leggi=f=>memo[f]??=fetch(DATI+f).then(r=>{if(!r.ok)throw 0;return r.json()}).catch(()=>{delete memo[f];throw Error('Non riesco a scaricare i prezzi. Controlla la connessione e riprova.')});
+const num=(v,a,b,d)=>{v=parseFloat(String(v).replace(',','.'));return v>=a&&v<=b?v:d};
+const distanza=(a,b,c,d)=>{const R=Math.PI/180,x=Math.sin((c-a)*R/2),y=Math.sin((d-b)*R/2);return 12742*Math.asin(Math.sqrt(x*x+Math.cos(a*R)*Math.cos(c*R)*y*y))};
+async function trova(q){
+ const raggio=num(q.raggio,1,10,5),litri=num(q.litri,1,200,30),consumo=num(q.consumo,1,40,6.5),k=q.modo==='servito'?7:6;
+ const ind=await leggi('indice.json'),dy=raggio/111,dx=dy/Math.cos(q.lat*Math.PI/180),f=[];
+ $('giorno').textContent=', in vigore il '+quando(ind.giorno);
+ for(let y=Math.floor((q.lat-dy)*2);y<=Math.floor((q.lat+dy)*2);y++)for(let x=Math.floor((q.lng-dx)*2);x<=Math.floor((q.lng+dx)*2);x++)if(ind.riquadri.includes(y+'_'+x))f.push(leggi(y+'_'+x+'.json'));
+ const zona=(await Promise.all(f)).flat().map(s=>({s,km:distanza(q.lat,q.lng,s[4],s[5])})).filter(z=>z.km<=raggio);
+ // Un prezzo oltre il 12% sotto quello tipico della zona e' quasi sempre un errore di comunicazione.
+ const self=zona.filter(z=>z.s[6]).map(z=>z.s[6][0]).sort((a,b)=>a-b),min=self.length>4?self[self.length>>1]*.88:0;
+ const lista=zona.filter(z=>z.s[k]&&z.s[k][0]>=min).map(({s,km})=>{const prezzo=s[k][0],viaggio=2*km*1.3*consumo/100*prezzo;
+  return{marchio:s[0],nome:s[1],indirizzo:s[2]+', '+s[3],lat:s[4],lng:s[5],km,prezzo,pieno:prezzo*litri,viaggio,totale:prezzo*litri+viaggio,aggiornato:s[k][1]}})
+  .sort((a,b)=>a.totale-b.totale);
+ return{distributori:lista.slice(0,3),trovati:lista.length,media:lista.reduce((t,s)=>t+s.prezzo,0)/lista.length,litri,raggio};
+}
+const norma=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().trim();
+async function luogo(t){t=norma(t);const c=(await leggi('indice.json')).comuni,n=Object.keys(c);
+ const k=t&&(n.find(x=>norma(x)===t)||n.find(x=>norma(x).replace(/ \(..\)$/,'')===t)||n.find(x=>norma(x).startsWith(t)));
+ if(!k)throw Error('Non trovo questo comune.');return{lat:c[k][0],lng:c[k][1],nome:k}}
+const stato=t=>$('stato').textContent=t;
+const errore=e=>stato(String(e.message||e).replace(/^(Error|Exception): /,''));
+const prezzo=p=>{const t=it(p,3);return `<div class="num" aria-label="${t} euro al litro">${t.slice(0,-1)}<sup>${t.slice(-1)}</sup></div>`};
+const quando=d=>new Date(d+'T12:00').toLocaleDateString('it-IT',{day:'numeric',month:'long'});
+const scheda=(s,l)=>`<h2>${esc(/^pompe ?bianche$/i.test(s.marchio)?s.nome:s.marchio||s.nome)}</h2><p>${esc(s.indirizzo||s.nome)}</p>
+ <p>A ${it(s.km,1)} km. ${it(l,l%1?1:0)} litri: ${it(s.pieno,2)} €, più ${it(s.viaggio,2)} € di strada</p><p>Prezzo comunicato il ${quando(s.aggiornato)}</p>`;
+const via=s=>`<a class="go" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${+s.lat},${+s.lng}">Portami qui</a>`;
+
+async function cerca(){
+ if(!pos)return;
+ const n=++giro,q={...pos};campi.forEach(c=>q[c]=$(c).value);
+ try{localStorage.setItem('benzina',JSON.stringify(q,campi))}catch(e){}
+ stato('Confronto i prezzi…');
+ try{
+  const r=await trova(q); if(n!==giro)return;
+  const [a,...b]=r.distributori;
+  $('primo').innerHTML=a?prezzo(a.prezzo)+scheda(a,r.litri)+via(a):'';
+  $('altri').innerHTML=b.map(s=>`<article class="r">${prezzo(s.prezzo)}<div>${scheda(s,r.litri)}</div>${via(s)}</article>`).join('');
+  stato(a?`Il più conveniente su ${r.trovati} entro ${it(r.raggio,0)} km ${dove}. Media in zona: ${it(r.media,3)} €`
+         :`Nessun distributore con prezzo recente entro ${it(r.raggio,0)} km. Prova ad allargare la ricerca.`);
+ }catch(e){if(n===giro){$('primo').innerHTML=$('altri').innerHTML='';errore(e)}}
+}
+function gps(){
+ const n=++giro, ko=()=>{if(n===giro)stato('Non riesco a leggere la posizione. Consenti l’accesso nel browser, oppure scegli un comune qui sotto.')};
+ if(!navigator.geolocation)return ko();
+ stato('Cerco la tua posizione…');
+ navigator.geolocation.getCurrentPosition(p=>{if(n!==giro)return;pos={lat:p.coords.latitude,lng:p.coords.longitude};dove='da te';cerca()},ko,{enableHighAccuracy:true,timeout:15000,maximumAge:60000});
+}
+$('gps').onclick=gps;
+campi.forEach(c=>$(c).onchange=cerca);
+$('f').onsubmit=async e=>{e.preventDefault();const n=++giro;stato('Cerco il comune…');
+ try{const l=await luogo($('luogo').value);if(n!==giro)return;pos={lat:l.lat,lng:l.lng};dove='da '+l.nome;cerca()}catch(x){if(n===giro)errore(x)}};
+gps();
+leggi('indice.json').then(i=>$('comuni').innerHTML=Object.keys(i.comuni).map(c=>`<option value="${esc(c)}">`).join('')).catch(()=>{});
+}
+</script></body></html>
